@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KuKirin G4 3D - Stunt & Police Chase</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
+    body { background: #0a0c10; color: #fff; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; touch-action: none; }
+    #game-container { position: fixed; inset: 0; }
+    #hud {
+      position: fixed; top: 14px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none; z-index: 10;
+    }
+    .panel {
+      background: rgba(10, 12, 16, 0.72); border: 1px solid #ff6a00;
+      padding: 10px 14px; border-radius: 12px; backdrop-filter: blur(6px);
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    .speed { font-size: 26px; font-weight: 800; color: #ff6a00; font-variant-numeric: tabular-nums; }
+    .stars { font-size: 20px; color: #ffd700; letter-spacing: 2px; margin-top: 2px; }
+    .controls-top { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+    label { font-size: 12px; color: #ccc; display: flex; align-items: center; gap: 6px; }
+    input[type="range"] { accent-color: #ff6a00; width: 100px; cursor: pointer; }
+    #pedals {
+      position: fixed; bottom: 22px; left: 22px; right: 22px;
+      display: flex; justify-content: space-between; z-index: 10;
+    }
+    .pedal {
+      width: 112px; height: 112px; border-radius: 22px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 16px; border: 3px solid; cursor: pointer;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.6); transition: transform 0.06s;
+    }
+    .pedal:active, .pedal.active { transform: scale(0.92); }
+    #brakeBtn { background: rgba(220, 38, 38, 0.85); border-color: #ff8888; }
+    #gasBtn { background: rgba(255, 106, 0, 0.85); border-color: #ffb884; }
+    #overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      z-index: 20; text-align: center; padding: 20px; backdrop-filter: blur(5px);
+    }
+    #overlay h1 { font-size: 38px; color: #ff6a00; margin-bottom: 10px; }
+    #overlay p { font-size: 18px; margin-bottom: 24px; color: #ddd; }
+    button.restart {
+      background: #ff6a00; color: #fff; border: none; padding: 14px 30px;
+      font-size: 18px; font-weight: 700; border-radius: 12px; cursor: pointer;
+      box-shadow: 0 4px 15px rgba(255, 106, 0, 0.4);
+    }
+    button.restart:hover { background: #ff8024; }
+    #hint {
+      position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+      font-size: 12px; color: rgba(255,255,255,0.6); pointer-events: none; text-align: center;
+    }
+  </style>
+  <!-- Three.js Import Map für direkten Browser/GitHub Pages Betrieb -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <div id="hud">
+    <div class="panel">
+      <div class="speed"><span id="speedVal">0</span> km/h</div>
+      <div style="font-size:12px;color:#aaa;">KuKirin G4 3D • Max 1000 km/h</div>
+      <div class="stars" id="starsVal">☆☆☆☆☆</div>
+    </div>
+    <div class="panel controls-top">
+      <div style="font-size:13px;font-weight:700;">Distanz: <span id="distVal">0</span> m</div>
+      <div style="font-size:12px;color:#ff6a00;">Stunt-Punkte: <span id="stuntVal">0</span></div>
+      <label>Polizei-Speed:
+        <input type="range" id="policeSlider" min="0.5" max="1.8" step="0.1" value="1.0">
+      </label>
+    </div>
+  </div>
+
+  <div id="hint">Steuerung: [D / Pfeil Rechts / Leertaste] = Gas & Wheelie | [A / Pfeil Links] = Bremse & Stoppie</div>
+
+  <div id="pedals">
+    <div class="pedal" id="brakeBtn">BREMSE<span style="font-size:11px;font-weight:400;">Stoppie</span></div>
+    <div class="pedal" id="gasBtn">GAS<span style="font-size:11px;font-weight:400;">Wheelie</span></div>
+  </div>
+
+  <div id="overlay">
+    <h1 id="crashTitle">GESTÜRZT!</h1>
+    <p id="crashReason">Zu weit nach hinten gekippt!</p>
+    <button class="restart" id="restartBtn">Nochmal fahren</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // --- 1. PROZEDURALE TEXTUREN (Kein externes Laden nötig, 100% GitHub Pages sicher) ---
+    function createAsphaltTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#1e2024';
+      ctx.fillRect(0, 0, 512, 512);
+      // Körnung
+      for (let i = 0; i < 18000; i++) {
+        const v = 22 + Math.random() * 28;
+        ctx.fillStyle = `rgb(${v},${v},${v+2})`;
+        ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+      }
+      // Randstreifen Orange/Weiß
+      ctx.fillStyle = '#ff6a00';
+      ctx.fillRect(16, 0, 12, 512);
+      ctx.fillRect(484, 0, 12, 512);
+      // Mittelstreifen gestrichelt
+      ctx.fillStyle = '#dcdcdc';
+      ctx.fillRect(250, 40, 12, 180);
+      ctx.fillRect(250, 300, 12, 180);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 20);
+      tex.anisotropy = 8;
+      return tex;
+    }
+
+    function createTireTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#141414';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#2a2a2a';
+      for (let y = 0; y < 256; y += 16) {
+        ctx.fillRect(0, y, 115, 8);
+        ctx.fillRect(141, y + 8, 115, 8);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function createGripTapeTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#181818';
+      ctx.fillRect(0, 0, 256, 512);
+      for (let i = 0; i < 6000; i++) {
+        ctx.fillStyle = Math.random() > 0.5 ? '#262626' : '#0f0f0f';
+        ctx.fillRect(Math.random() * 256, Math.random() * 512, 2, 2);
+      }
+      // KuKirin Branding Streifen
+      ctx.fillStyle = '#ff6a00';
+      ctx.fillRect(20, 40, 24, 432);
+      ctx.fillRect(212, 40, 24, 432);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 34px sans-serif';
+      ctx.save();
+      ctx.translate(128, 256);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'center';
+      ctx.fillText('KUKIRIN G4', 0, 12);
+      ctx.restore();
+
+      return new THREE.CanvasTexture(c);
+    }
+
+    // --- 2. SZENE, KAMERA & RENDERER ---
+    const container = document.getElementById('game-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f19);
+    scene.fog = new THREE.FogExp2(0x0b0f19, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(5.5, 2.4, 3.8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // --- 3. BELEUCHTUNG ---
+    const hemiLight = new THREE.HemisphereLight(0xddeeff, 0x1a1a24, 0.7);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    dirLight.position.set(12, 22, 10);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(2048, 2048);
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 60;
+    const d = 18;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // --- 4. UMGEBUNG (STRASSE & STADTKULISSE) ---
+    const roadTex = createAsphaltTexture();
+    const roadGeo = new THREE.PlaneGeometry(10, 240);
+    const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85 });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.receiveShadow = true;
+    scene.add(road);
+
+    // Gehwege & Gebäude im Hintergrund
+    const propsGroup = new THREE.Group();
+    scene.add(propsGroup);
+    const buildingMat = new THREE.MeshStandardMaterial({ color: 0x151922, roughness: 0.7 });
+    const windowMat = new THREE.MeshBasicMaterial({ color: 0xffaa44 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x333842, metalness: 0.6 });
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xff6a00 });
+
+    const sceneryItems = [];
+    for (let i = 0; i < 24; i++) {
+      const z = -120 + i * 10;
+      // Straßenlaterne links
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.5), poleMat);
+      pole.position.set(-5.3, 2.25, z);
+      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.2), lampMat);
+      bulb.position.set(-5.1, 4.5, z);
+      propsGroup.add(pole, bulb);
+
+      // Gebäude
+      const h = 6 + (i % 4) * 3.5;
+      const bLeft = new THREE.Mesh(new THREE.BoxGeometry(6, h, 8), buildingMat);
+      bLeft.position.set(-10, h / 2, z);
+      const bRight = new THREE.Mesh(new THREE.BoxGeometry(6, h + 2, 8), buildingMat);
+      bRight.position.set(10, (h + 2) / 2, z);
+      propsGroup.add(bLeft, bRight);
+
+      sceneryItems.push({ pole, bulb, bLeft, bRight });
+    }
+
+    // --- 5. KUKIRIN G4 3D-SCOOTER & FAHRER ---
+    // Pivot-Gruppe sitzt auf dem Hinterrad, damit Wheelies physikalisch sauber um die Hinterachse drehen
+    const scooterPivot = new THREE.Group();
+    scooterPivot.position.set(0, 0.32, 0); // Hinterrad-Achshöhe
+    scene.add(scooterPivot);
+
+    const scooterBody = new THREE.Group();
+    scooterPivot.add(scooterBody);
+
+    const blackMetal = new THREE.MeshStandardMaterial({ color: 0x1a1a1d, metalness: 0.65, roughness: 0.35 });
+    const orangeAccent = new THREE.MeshStandardMaterial({ color: 0xff6a00, metalness: 0.4, roughness: 0.3 });
+    const tireMat = new THREE.MeshStandardMaterial({ map: createTireTexture(), roughness: 0.9 });
+    const deckMat = new THREE.MeshStandardMaterial({ map: createGripTapeTexture(), roughness: 0.8 });
+
+    // Hinterrad (bei lokal 0,0,0) & Vorderrad (bei lokal 0, 0, -1.35)
+    function createWheel() {
+      const wheelGroup = new THREE.Group();
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.085, 16, 32), tireMat);
+      tire.rotation.y = Math.PI / 2;
+      tire.castShadow = true;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 20), orangeAccent);
+      rim.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.15, 16), blackMetal);
+      hub.rotation.z = Math.PI / 2;
+      wheelGroup.add(tire, rim, hub);
+      return wheelGroup;
+    }
+
+    const rearWheel = createWheel();
+    const frontWheel = createWheel();
+    frontWheel.position.set(0, 0, -1.35);
+    scooterBody.add(rearWheel, frontWheel);
+
+    // Trittbrett (Deck)
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 1.05), deckMat);
+    deck.position.set(0, 0.08, -0.68);
+    deck.castShadow = true;
+    scooterBody.add(deck);
+
+    // Seitliche orange Zierleisten am Deck
+    const sideTrimL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.05, 1.02), orangeAccent);
+    sideTrimL.position.set(-0.165, 0.08, -0.68);
+    const sideTrimR = sideTrimL.clone();
+    sideTrimR.position.x = 0.165;
+    scooterBody.add(sideTrimL, sideTrimR);
+
+    // Vordere Schrägstrebe & Federung
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.35, 0.14), orangeAccent);
+    neck.position.set(0, 0.22, -1.22);
+    neck.rotation.x = 0.35;
+    scooterBody.add(neck);
+
+    // Lenkstange
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.05, 16), blackMetal);
+    stem.position.set(0, 0.72, -1.16);
+    stem.rotation.x = -0.18;
+    stem.castShadow = true;
+    scooterBody.add(stem);
+
+    // Oranges Highlight-Rohr an der Lenkstange
+    const stemAccent = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.45, 16), orangeAccent);
+    stemAccent.position.set(0, 0.55, -1.19);
+    stemAccent.rotation.x = -0.18;
+    scooterBody.add(stemAccent);
+
+    // Lenker & Display
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.68, 16), blackMetal);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 1.22, -1.07);
+    scooterBody.add(handlebar);
+
+    const display = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.09), orangeAccent);
+    display.position.set(0, 1.25, -1.07);
+    scooterBody.add(display);
+
+    // Frontscheinwerfer
+    const headlight = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 0.06, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    headlight.rotation.x = Math.PI / 2;
+    headlight.position.set(0, 0.42, -1.28);
+    scooterBody.add(headlight);
+
+    // --- 6. 3D-FAHRER MIT BEWEGLICHEN ARMEN/BEINEN ---
+    const riderGroup = new THREE.Group();
+    scooterBody.add(riderGroup);
+
+    const jacketMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.7 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x141619, roughness: 0.8 });
+    const helmetMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.5, roughness: 0.2 });
+
+    // Beine (leicht versetzte Stance auf dem Trittbrett)
+    const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.55, 8, 12), pantsMat);
+    legL.position.set(-0.08, 0.45, -0.45);
+    legL.rotation.x = 0.15;
+    legL.castShadow = true;
+
+    const legR = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.55, 8, 12), pantsMat);
+    legR.position.set(0.08, 0.45, -0.78);
+    legR.rotation.x = -0.15;
+    legR.castShadow = true;
+
+    // Oberkörper
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.45, 8, 16), jacketMat);
+    torso.position.set(0, 0.98, -0.62);
+    torso.rotation.x = -0.25;
+    torso.castShadow = true;
+
+    // Arme zum Lenker
+    const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.48, 8, 12), jacketMat);
+    armL.position.set(-0.22, 1.16, -0.86);
+    armL.rotation.x = 1.32;
+    armL.rotation.z = -0.15;
+
+    const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.48, 8, 12), jacketMat);
+    armR.position.set(0.22, 1.16, -0.86);
+    armR.rotation.x = 1.32;
+    armR.rotation.z = 0.15;
+
+    // Helm & oranges Visier
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 20), helmetMat);
+    head.position.set(0, 1.42, -0.72);
+    head.castShadow = true;
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.12), orangeAccent);
+    visor.position.set(0, 1.42, -0.82);
+
+    riderGroup.add(legL, legR, torso, armL, armR, head, visor);
+
+    // --- 7. 3D-POLIZEIAUTO MIT BLAULICHT ---
+    const policeGroup = new THREE.Group();
+    policeGroup.position.set(-1.3, 0, 8);
+    scene.add(policeGroup);
+
+    const copBlue = new THREE.MeshStandardMaterial({ color: 0x102266, metalness: 0.6, roughness: 0.3 });
+    const copWhite = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, metalness: 0.3, roughness: 0.4 });
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.55, 3.6), copBlue);
+    chassis.position.y = 0.48;
+    chassis.castShadow = true;
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.48, 1.8), copWhite);
+    cabin.position.set(0, 0.96, 0.1);
+    cabin.castShadow = true;
+
+    // Blaulichtbalken
+    const sirenBlueMat = new THREE.MeshBasicMaterial({ color: 0x2979ff });
+    const sirenRedMat = new THREE.MeshBasicMaterial({ color: 0xff1744 });
+    const lightBarL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, 0.22), sirenBlueMat);
+    lightBarL.position.set(-0.3, 1.25, 0.1);
+    const lightBarR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, 0.22), sirenRedMat);
+    lightBarR.position.set(0.3, 1.25, 0.1);
+
+    const bluePointLight = new THREE.PointLight(0x2979ff, 3, 12);
+    bluePointLight.position.set(-0.4, 1.6, 0.1);
+    const redPointLight = new THREE.PointLight(0xff1744, 3, 12);
+    redPointLight.position.set(0.4, 1.6, 0.1);
+
+    policeGroup.add(chassis, cabin, lightBarL, lightBarR, bluePointLight, redPointLight);
+
+    // Polizeiräder
+    const copWheels = [];
+    [[-0.85, 1.1], [0.85, 1.1], [-0.85, -1.1], [0.85, -1.1]].forEach(([wx, wz]) => {
+      const cw = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 20), tireMat);
+      cw.rotation.z = Math.PI / 2;
+      cw.position.set(wx, 0.32, wz);
+      policeGroup.add(cw);
+      copWheels.push(cw);
+    });
+
+    // --- 8. STEUERUNG & SPIELLOGIK ---
+    let speed = 0, angle = 0, angVel = 0, distance = 0, stuntPoints = 0;
+    let gas = false, brake = false, crashed = false, timer = 0;
+    let policeZ = 9.0;
+
+    const gasBtn = document.getElementById('gasBtn');
+    const brakeBtn = document.getElementById('brakeBtn');
+    const policeSlider = document.getElementById('policeSlider');
+    const speedVal = document.getElementById('speedVal');
+    const distVal = document.getElementById('distVal');
+    const stuntVal = document.getElementById('stuntVal');
+    const starsVal = document.getElementById('starsVal');
+
+    function bindBtn(el, onDown, onUp) {
+      el.addEventListener('touchstart', e => { e.preventDefault(); el.classList.add('active'); onDown(); });
+      el.addEventListener('touchend', e => { e.preventDefault(); el.classList.remove('active'); onUp(); });
+      el.addEventListener('mousedown', () => { el.classList.add('active'); onDown(); });
+      window.addEventListener('mouseup', () => { el.classList.remove('active'); onUp(); });
+    }
+    bindBtn(gasBtn, () => gas = true, () => gas = false);
+    bindBtn(brakeBtn, () => brake = true, () => brake = false);
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === ' ') gas = true;
+      if (e.key === 'ArrowLeft' || e.key === 'a') brake = true;
+    });
+    window.addEventListener('keyup', e => {
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === ' ') gas = false;
+      if (e.key === 'ArrowLeft' || e.key === 'a') brake = false;
+    });
+
+    function triggerCrash(reason) {
+      crashed = true;
+      document.getElementById('crashReason').textContent = reason;
+      document.getElementById('overlay').style.display = 'flex';
+    }
+
+    document.getElementById('restartBtn').addEventListener('click', () => {
+      speed = 0; angle = 0; angVel = 0; distance = 0; stuntPoints = 0;
+      policeZ = 9.0;
+      crashed = false;
+      document.getElementById('overlay').style.display = 'none';
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // --- 9. RENDER & ANIMATION LOOP ---
+    function animate() {
+      requestAnimationFrame(animate);
+      timer++;
+
+      if (!crashed) {
+        if (gas) {
+          speed = Math.min(1000, speed + 4.2);
+          angVel += 0.0044; // Wheelie (Nase nach oben = positive X-Rotation)
+        } else if (brake) {
+          speed = Math.max(0, speed - 7.5);
+          if (speed > 8) angVel -= 0.0054; // Stoppie (Nase nach unten = negative X-Rotation)
+        } else {
+          speed = Math.max(0, speed - 1.1);
+        }
+
+        // Rückstellkraft & Dämpfung
+        angVel += -angle * 0.036;
+        angVel *= 0.90;
+        angle += angVel;
+
+        // Sturzprüfung
+        if (angle > 1.15) triggerCrash('Zu viel Gas! Du bist nach hinten übergekippt.');
+        if (angle < -1.12) triggerCrash('Zu stark gebremst! Du bist vorne über den Lenker geflogen.');
+
+        // Stunt-Punkte sammeln bei Wheelie oder Stoppie
+        if (Math.abs(angle) > 0.25 && speed > 25) {
+          stuntPoints += Math.floor(Math.abs(angle) * (speed * 0.05));
+        }
+
+        distance += speed * 0.015;
+
+        // Straßen- & Umgebungstextur bewegen (Fahranimation)
+        const moveDelta = speed * 0.0045;
+        roadTex.offset.y -= moveDelta * 0.25;
+        sceneryItems.forEach(item => {
+          Object.values(item).forEach(mesh => {
+            mesh.position.z += moveDelta * 3.0;
+            if (mesh.position.z > 25) mesh.position.z -= 240;
+          });
+        });
+
+        // Räder drehen
+        const wheelSpin = speed * 0.025;
+        rearWheel.rotation.x -= wheelSpin;
+        frontWheel.rotation.x -= wheelSpin;
+        copWheels.forEach(w => w.rotation.x -= wheelSpin * 0.8);
+
+        // Fahrer-Körperhaltung dynamisch an Wheelie/Stoppie anpassen
+        riderGroup.rotation.x = -angle * 0.35;
+        torso.position.z = -0.62 + angle * 0.12;
+
+        // Polizei-Verfolgungslogik
+        const pMult = parseFloat(policeSlider.value);
+        if (speed > 45 || distance > 40) {
+          policeGroup.visible = true;
+          const targetZ = 2.6 + (speed * 0.0045) - (pMult * 1.4);
+          policeZ += (targetZ - policeZ) * 0.025;
+          policeGroup.position.z = policeZ;
+          // Leichtes Schlingern des Polizeiwagens
+          policeGroup.position.x = -1.35 + Math.sin(timer * 0.04) * 0.18;
+        } else {
+          policeGroup.visible = false;
+        }
+      }
+
+      // Scooter-Rotation anwenden (Drehpunkt um Hinterrad vs. Vorderrad beim Stoppie)
+      if (angle >= 0) {
+        // Wheelie: Drehung um Hinterrad
+        scooterPivot.position.set(0, 0.32, 0);
+        scooterPivot.rotation.x = angle;
+      } else {
+        // Stoppie: Vorderrad bleibt am Boden, Heck hebt ab
+        scooterPivot.position.set(0, 0.32 - Math.sin(angle) * 1.35, 0);
+        scooterPivot.rotation.x = angle;
+      }
+
+      // Blaulicht-Wechsel
+      const flash = Math.floor(timer / 7) % 2 === 0;
+      sirenBlueMat.color.setHex(flash ? 0x2979ff : 0x0a1535);
+      sirenRedMat.color.setHex(!flash ? 0xff1744 : 0x350810);
+      bluePointLight.intensity = (policeGroup.visible && flash) ? 5 : 0;
+      redPointLight.intensity = (policeGroup.visible && !flash) ? 5 : 0;
+
+      // Dynamische Verfolgerkamera (zoomt bei hohem Tempo leicht raus & vibriert subtil)
+      const shake = (speed / 1000) * 0.04 * (Math.random() - 0.5);
+      camera.position.x = 4.6 + (speed * 0.0022) + shake;
+      camera.position.y = 2.1 + (speed * 0.0012) + shake;
+      camera.position.z = 3.2 + (speed * 0.0025);
+      camera.lookAt(0, 0.85, -0.5);
+
+      // HUD aktualisieren
+      speedVal.textContent = Math.floor(speed);
+      distVal.textContent = Math.floor(distance);
+      stuntVal.textContent = stuntPoints;
+
+      // Fahndungssterne berechnen
+      const wantedLevel = Math.min(5, Math.floor((speed / 180) + (stuntPoints / 2500)));
+      starsVal.textContent = '★'.repeat(wantedLevel) + '☆'.repeat(5 - wantedLevel);
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
